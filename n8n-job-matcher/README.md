@@ -2,6 +2,8 @@
 
 An n8n workflow that reads new remote job postings every weekday, has an LLM score each one against a candidate profile, and emails one digest of the good fits. A webhook scores any single posting on demand.
 
+> **Same problem as the [job-search agent](../job-search-agent/), built a different way.** This is a fixed n8n pipeline: one API source, the same steps every time, a fraction of a cent per posting, every weekday. The agent reads 30+ sources and real job boards in a browser and copes with messy adverts, but costs more and runs twice a week. Together they make a cheap daily net plus a thorough twice-weekly sweep.
+
 ## Problem
 
 Remote job boards post dozens of roles a day, and most fail on one detail buried in the advert: "US only", a collections target, an essential degree. Reading them all by hand takes an hour a day. Keyword filters miss those details, or drop good roles over one word.

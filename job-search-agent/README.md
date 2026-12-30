@@ -2,6 +2,8 @@
 
 A scheduled AI agent that checks 30+ job sources twice a week, opens every promising advert, applies a written set of rules, and reports only the roles worth applying for. I then benchmarked five models on the same task to cut its running cost to about a cent.
 
+> **Same problem as the [n8n job matcher](../n8n-job-matcher/), built a different way.** The matcher is a fixed pipeline over one jobs API: cheap, fast, the same steps every time. This agent covers what a pipeline can't: job boards with no API, adverts in every format, and judgement calls that need the whole advert read. It costs more per run, so it runs twice a week, not daily.
+
 ## Problem
 
 A remote job search across many boards is repetitive, but it isn't simple filtering. Whether a role fits depends on details in the advert: who can apply from where, the working hours, phone duties, essential qualifications, real pay. A script can collect the postings. Judging them needs something that reads.

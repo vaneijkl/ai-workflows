@@ -10,16 +10,16 @@ Good research for a busy person takes an hour: search, open ten tabs, pull out t
 
 ```mermaid
 flowchart LR
-    F[Web form<br/>topic + depth] --> W
-    W[Webhook POST<br/>/webhook/brief] --> N[Normalize request]
-    N --> P[Plan searches<br/>LLM → 3 or 5 queries, JSON]
-    P --> S[Search the web<br/>one call per query<br/>OpenRouter web search]
-    S --> C[Collect notes<br/>dedupe sources,<br/>number them 1..n]
-    C --> B[Write brief<br/>notes only, cite every fact]
-    B --> K[Fact-check<br/>second LLM pass:<br/>unsupported claims?]
-    K --> A[Assemble<br/>brief + warnings + sources + cost]
-    A --> E[Email, HTML + text]
-    E --> R[Reply to webhook<br/>with the brief]
+    F["Web form: topic + depth"] --> W
+    W["Webhook POST"] --> N["Normalize request"]
+    N --> P["Plan searches<br/>LLM writes 3 or 5 queries as JSON"]
+    P --> S["Search the web<br/>one call per query<br/>OpenRouter web search"]
+    S --> C["Collect notes<br/>dedupe and number the sources"]
+    C --> B["Write brief<br/>notes only, cite every fact"]
+    B --> K["Fact-check<br/>second LLM pass<br/>finds unsupported claims"]
+    K --> A["Assemble<br/>brief, warnings, sources, cost"]
+    A --> E["Email: HTML and text"]
+    E --> R["Reply to webhook<br/>with the brief"]
 ```
 
 - **Plan, then search.** The model first breaks the question into specific queries (basics, current numbers, trade-offs, recent changes) and returns them as JSON. If planning fails, it searches the question itself.
