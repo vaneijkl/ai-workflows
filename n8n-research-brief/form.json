@@ -1,0 +1,94 @@
+{
+  "name": "Research brief: web form",
+  "nodes": [
+    {
+      "id": "6b284f9a-d15c-4f57-8c7d-113ebc555c3b",
+      "name": "Form: ask for a brief",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "formTitle": "Research brief",
+        "formDescription": "Ask a question or name a topic. A sourced one-page brief arrives by email in about a minute.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Topic",
+              "fieldType": "textarea",
+              "requiredField": true,
+              "placeholder": "e.g. Is a solar-powered home AI server cheaper than cloud GPUs over 3 years?"
+            },
+            {
+              "fieldLabel": "Depth",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Quick (3 searches)"
+                  },
+                  {
+                    "option": "Deep (5 searches)"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "options": {
+          "path": "research-brief",
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Got it. The brief will be in your inbox in about a minute."
+            }
+          }
+        }
+      },
+      "webhookId": "5ff30100-5c66-4ed9-90dc-954746456742"
+    },
+    {
+      "id": "7b9168eb-6e1f-49df-8d2b-c3a67f8ba810",
+      "name": "Send to brief webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/brief",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: $json.Topic, depth: $json.Depth }) }}",
+        "options": {
+          "timeout": 300000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Form: ask for a brief": {
+      "main": [
+        [
+          {
+            "node": "Send to brief webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Johannesburg"
+  },
+  "active": false,
+  "id": "researchform01",
+  "pinData": {}
+}

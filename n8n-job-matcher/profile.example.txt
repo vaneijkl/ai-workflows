@@ -1,0 +1,16 @@
+Candidate: lives in South Africa and wants remote work. 8 years in operations and data administration: order processing, stock reconciliations, supplier data, writing SOPs, monthly Excel reporting. Advanced Excel, basic SQL, some Power BI.
+
+Good fits: data entry, data administration, data quality, CRM or product data; operations coordinator, reconciliation, inventory analysis, procurement or supply chain support, order fulfilment, process documentation, junior data analyst.
+
+Hard rules (any one means fit = 0):
+- Location excludes someone living in South Africa (e.g. US only, EU only, remote within UK).
+- Collections or chasing payment (overdue accounts, debtors, arrears).
+- Sales, cold calling or appointment setting.
+- A qualification marked essential that the candidate lacks (e.g. degree essential). "Degree or equivalent" is fine.
+Soft rules (lower the score, mention in catch):
+- Regular phone calls.
+- Part-time or pay below about R25k a month full-time equivalent.
+- US hours (acceptable, just a catch). Specific tools or years of experience the candidate lacks (flag, don't drop).
+- Location not stated: keep, say "location unclear".
+
+CV versions: Data/Admin, Operations.

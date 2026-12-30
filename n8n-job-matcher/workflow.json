@@ -1,0 +1,469 @@
+{
+  "name": "Job matcher (Himalayas + webhook → LLM → email)",
+  "nodes": [
+    {
+      "id": "03ff49ad-aadd-4cfa-9465-04e8b66557a0",
+      "name": "Every weekday 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "27431cda-94ce-476d-9927-ab363230b5be",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -160
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b4ee2c83-1102-4ee6-af58-bbc18fd08c47",
+      "name": "Fetch Himalayas (SA)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\n// Pull the newest Himalayas jobs open to South Africa (3 pages = 60 jobs).\nconst out = [];\nfor (let page = 1; page <= 3; page++) {\n  const res = await this.helpers.httpRequest({\n    url: 'https://himalayas.app/jobs/api/search',\n    qs: { country: 'ZA', sort: 'recent', page },\n    json: true,\n  });\n  for (const j of res.jobs || []) out.push({ json: j });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "7650bf2b-e8e1-4307-9392-8ed6fd0e038f",
+      "name": "Read applications.csv",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "/jobs/applications.csv",
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a5105147-92fd-4433-9ed3-5ae9d674118c",
+      "name": "Parse CSV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "operation": "csv",
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5be4a017-4399-4884-bfb3-2a21dce66895",
+      "name": "New & in scope",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\n// Cheap filters before any LLM call: skip jobs already seen, older than 3 days,\n// obviously out of scope by title, or already applied for (from applications.csv).\n// Saves money and keeps the LLM for judgement calls.\nconst key = s => String(s || '').toLowerCase().replace(/\\(.*/, '').replace(/^the\\s+/, '').replace(/[^a-z0-9]/g, '');\nconst applied = {};   // company key -> [{role, applied}]\nfor (const r of $input.all()) {\n  const c = key(r.json.company);\n  if (c.length > 4) (applied[c] = applied[c] || []).push({ role: key(r.json.role), label: `${r.json.role} (${r.json.applied})` });\n}\nconst before = co => { const c = key(co);\n  return Object.entries(applied).filter(([k]) => c.length > 4 && (k.startsWith(c) || c.startsWith(k))).flatMap(([, v]) => v); };\nconst seen = $getWorkflowStaticData('global');\nseen.ids = seen.ids || {};\nconst now = Date.now() / 1000;\nconst skipTitle = /(engineer|developer|devops|designer|sales|account executive|sdr|bdr|appointment|bookkeep|accountant|nurse|physician|recruiter|marketing|teacher|tutor|video editor)/i;\nconst out = [];\nfor (const item of $('Fetch Himalayas (SA)').all()) {\n  const j = item.json;\n  if (seen.ids[j.guid]) continue;\n  seen.ids[j.guid] = Math.floor(now);\n  if (now - Number(j.pubDate) > 3 * 86400) continue;\n  if (skipTitle.test(j.title)) continue;\n  const prior = before(j.companyName);\n  const t = key(j.title);\n  if (prior.some(p => p.role && (t.includes(p.role) || p.role.includes(t)))) continue;   // same role: already applied\n  const text = String(j.description || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n  out.push({ json: {\n    source: 'himalayas',\n    title: j.title, company: j.companyName, url: j.applicationLink || j.guid,\n    location: (j.locationRestrictions || []).slice(0, 15).join(', ') || 'not stated',\n    pay: j.minSalary ? `${j.currency} ${j.minSalary}-${j.maxSalary} ${j.salaryPeriod}` : 'not listed',\n    applied_before: prior.map(p => p.label).join('; '),\n    text: text.slice(0, 9000),\n  }});\n}\n// Forget ids older than 30 days so static data stays small.\nfor (const [k, t] of Object.entries(seen.ids)) if (now - t > 30 * 86400) delete seen.ids[k];\nreturn out;\n"
+      }
+    },
+    {
+      "id": "ac50ade4-2281-4a01-82e2-2ffb8bde9dc4",
+      "name": "Webhook: score a posting",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "score-job",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "cd6355f3-de14-4e9b-99b3-b002b593a293"
+    },
+    {
+      "id": "6e4cf450-a0aa-4847-81d1-f3c6ae06a901",
+      "name": "Read posting",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ],
+      "parameters": {
+        "jsCode": "\n// Webhook input: {\"url\": \"...\"} and/or {\"text\": \"...\", \"title\": \"...\", \"company\": \"...\"}.\nconst b = $json.body || {};\nif (!b.url && !b.text) throw new Error('Send \"url\" or \"text\" in the JSON body.');\nlet text = b.text || '';\nif (!text && b.url) {\n  const html = await this.helpers.httpRequest({ url: b.url, headers: { 'User-Agent': 'Mozilla/5.0' } });\n  text = String(html).replace(/<script[\\s\\S]*?<\\/script>|<style[\\s\\S]*?<\\/style>/gi, ' ')\n    .replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n}\nreturn [{ json: { source: 'webhook', title: b.title || '', company: b.company || '', url: b.url || '',\n  location: 'see text', pay: 'see text', text: text.slice(0, 12000) } }];\n"
+      }
+    },
+    {
+      "id": "cef5e9e0-c58d-44c2-b623-173b2f6ff557",
+      "name": "Collect postings",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        120
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "466a5f67-6b18-4ef7-84d6-f2f03fd872ab",
+      "name": "Score with LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"deepseek/deepseek-v4.1-flash-1214\", temperature: 0, response_format: { type: 'json_object' }, usage: { include: true }, messages: [ { role: 'system', content: \"You screen remote job postings for one candidate. Reply with JSON only.\\n\\nCandidate: lives in South Africa and wants remote work. 8 years in operations and data administration: order processing, stock reconciliations, supplier data, writing SOPs, monthly Excel reporting. Advanced Excel, basic SQL, some Power BI.\\n\\nGood fits: data entry, data administration, data quality, CRM or product data; operations coordinator, reconciliation, inventory analysis, procurement or supply chain support, order fulfilment, process documentation, junior data analyst.\\n\\nHard rules (any one means fit = 0):\\n- Location excludes someone living in South Africa (e.g. US only, EU only, remote within UK).\\n- Collections or chasing payment (overdue accounts, debtors, arrears).\\n- Sales, cold calling or appointment setting.\\n- A qualification marked essential that the candidate lacks (e.g. degree essential). \\\"Degree or equivalent\\\" is fine.\\nSoft rules (lower the score, mention in catch):\\n- Regular phone calls.\\n- Part-time or pay below about R25k a month full-time equivalent.\\n- US hours (acceptable, just a catch). Specific tools or years of experience the candidate lacks (flag, don't drop).\\n- Location not stated: keep, say \\\"location unclear\\\".\\n\\nCV versions: Data/Admin, Operations.\\n\\nReturn: {\\\"fit\\\": 0-10, \\\"verdict\\\": \\\"apply\\\" | \\\"maybe\\\" | \\\"skip\\\", \\\"why\\\": \\\"<one sentence>\\\", \\\"catch\\\": \\\"<one sentence or empty>\\\", \\\"cv\\\": \\\"<best CV version from the list above>\\\", \\\"pay\\\": \\\"<as stated or 'not listed'>\\\"}\" }, { role: 'user', content: 'Title: ' + $json.title + '\\nCompany: ' + $json.company + '\\nLocation tags: ' + $json.location + '\\nPay: ' + $json.pay + '\\n\\n' + $json.text } ] }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 500
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openrouter1",
+          "name": "OpenRouter"
+        }
+      }
+    },
+    {
+      "id": "3eef629b-bcf5-46a4-a312-bed94d106bf9",
+      "name": "Attach verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        120
+      ],
+      "parameters": {
+        "jsCode": "\n// Merge the LLM's JSON verdict back onto each posting. Bad JSON becomes a \"maybe\" for a human to check.\n\nreturn $input.all().map((item, i) => {\n  const src = $('Collect postings').all()[i]?.json || {};\n  let v;\n  try {\n    const raw = item.json.choices[0].message.content;\n    v = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));\n  } catch (e) {\n    v = { fit: 5, verdict: 'maybe', why: 'Could not read the model reply; check by hand.', catch: '', cv: '', pay: '' };\n  }\n  const cost = item.json.usage?.cost ?? null;\n  return { json: { ...src, text: undefined, ...v, pay: v.pay || src.pay, cost_usd: cost } };\n});\n"
+      }
+    },
+    {
+      "id": "ca7c2c9f-a3e8-407b-8337-af26dc05b230",
+      "name": "From webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "6cab9ea9-6f6f-4533-91fe-48ca5b4ecb8a",
+              "leftValue": "={{ $json.source }}",
+              "rightValue": "webhook",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "60d42ac3-d011-4cb1-b82d-dfcf90f08a3f",
+      "name": "Reply with verdict",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        20
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json, null, 2) }}"
+      }
+    },
+    {
+      "id": "5e20422f-28de-4371-b903-487df5a3f65b",
+      "name": "Fit >= 7",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "f86a5c0a-e76a-4d59-a18e-b438848f82cd",
+              "leftValue": "={{ $json.fit }}",
+              "rightValue": 7,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1a0ea794-abe1-4653-aacf-17850a1b3eed",
+      "name": "Build digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        220
+      ],
+      "parameters": {
+        "jsCode": "\n// One email per run, best fit first.\nconst rows = $input.all().map(i => i.json).sort((a, b) => b.fit - a.fit);\nconst lines = rows.map(r =>\n  `${r.fit}/10 · ${r.title} · ${r.company} · ${r.pay}\\n  Why: ${r.why}\\n  Catch: ${r.catch || '-'}\\n  CV: ${r.cv}` +\n  (r.applied_before ? `\\n  Applied here before: ${r.applied_before}` : '') + `\\n  ${r.url}`);\nreturn [{ json: {\n  subject: `Job matcher: ${rows.length} new fit${rows.length === 1 ? '' : 's'}`,\n  body: lines.join('\\n\\n') + `\\n\\nScored by ${\"deepseek/deepseek-v4.1-flash-1214\"} via OpenRouter.`,\n}}];\n"
+      }
+    },
+    {
+      "id": "8ec4f3da-ea3a-436c-af99-9a7dd3f4df95",
+      "name": "Email me",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2420,
+        220
+      ],
+      "parameters": {
+        "fromEmail": "={{ $env.ALERT_EMAIL }}",
+        "toEmail": "={{ $env.ALERT_EMAIL }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.body }}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "gmailsmtp1",
+          "name": "Gmail SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every weekday 08:00": {
+      "main": [
+        [
+          {
+            "node": "Fetch Himalayas (SA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Fetch Himalayas (SA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Himalayas (SA)": {
+      "main": [
+        [
+          {
+            "node": "Read applications.csv",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read applications.csv": {
+      "main": [
+        [
+          {
+            "node": "Parse CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CSV": {
+      "main": [
+        [
+          {
+            "node": "New & in scope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New & in scope": {
+      "main": [
+        [
+          {
+            "node": "Collect postings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook: score a posting": {
+      "main": [
+        [
+          {
+            "node": "Read posting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read posting": {
+      "main": [
+        [
+          {
+            "node": "Collect postings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect postings": {
+      "main": [
+        [
+          {
+            "node": "Score with LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score with LLM": {
+      "main": [
+        [
+          {
+            "node": "Attach verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach verdict": {
+      "main": [
+        [
+          {
+            "node": "From webhook?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From webhook?": {
+      "main": [
+        [
+          {
+            "node": "Reply with verdict",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fit >= 7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fit >= 7": {
+      "main": [
+        [
+          {
+            "node": "Build digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest": {
+      "main": [
+        [
+          {
+            "node": "Email me",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Johannesburg"
+  },
+  "active": false,
+  "id": "jobmatcher01",
+  "pinData": {}
+}

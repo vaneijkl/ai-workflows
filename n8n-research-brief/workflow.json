@@ -1,0 +1,388 @@
+{
+  "name": "Research brief (webhook → plan → web search → write → fact-check → email)",
+  "nodes": [
+    {
+      "id": "0618f6a6-6ea3-4c27-869b-375949cce16a",
+      "name": "Webhook: brief",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        220
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "brief",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "82bbcdf5-0e48-4d93-a7b0-206cc95e3bf5"
+    },
+    {
+      "id": "6cc6608a-b37a-42fb-bf08-939aecd1cfd4",
+      "name": "Normalize request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "jsCode": "\n// One shape for both doors: the web form and the webhook.\nconst j = $json;\nconst topic = String(j.body?.topic ?? '').trim();\nif (topic.length < 5) throw new Error('Send a topic or question of at least 5 characters.');\nconst deep = /deep/i.test(String(j.body?.depth ?? ''));\nreturn [{ json: { topic: topic.slice(0, 500), n: deep ? 5 : 3, started: Date.now() } }];\n"
+      }
+    },
+    {
+      "id": "18b380c0-d0d6-4ddc-a1c4-271e3d8c820e",
+      "name": "Plan searches",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"deepseek/deepseek-v4.1-flash-1214\", temperature: 0, usage: { include: true }, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: \"You plan web research for a busy, curious reader. Today is \" + $now.toFormat('d LLLL yyyy') + \".\\nGiven a question or topic, reply with JSON only:\\n{\\\"angle\\\": \\\"<one sentence: what the reader most needs to know>\\\", \\\"queries\\\": [\\\"<search query>\\\", ...]}\\nGive exactly \" + $json.n + \" queries. Together they should cover: the basics, current facts and numbers (prices, dates, who), trade-offs or competing views, and recent changes. Make each query specific, add the year or region when it matters, and never repeat a query.\" }, { role: 'user', content: $json.topic } ] }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openrouter1",
+          "name": "OpenRouter"
+        }
+      }
+    },
+    {
+      "id": "1e69f301-e62f-441f-9bce-1846489db3a7",
+      "name": "Split into searches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "jsCode": "\n// One item per search query, so the searches run as a batch.\nconst req = $('Normalize request').first().json;\nlet plan;\ntry {\n  const raw = $json.choices[0].message.content;\n  plan = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));\n} catch (e) { plan = {}; }\nconst queries = [...new Set((plan.queries || []).map(q => String(q).trim()).filter(Boolean))].slice(0, req.n);\nif (!queries.length) queries.push(req.topic);   // planning failed: search the topic itself\nreturn queries.map(q => ({ json: { query: q, angle: plan.angle || '' } }));\n"
+      }
+    },
+    {
+      "id": "eb6dd255-7562-4446-a2c9-cfd479027834",
+      "name": "Search the web",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"deepseek/deepseek-v4.1-flash-1214\", temperature: 0, usage: { include: true }, plugins: [ { id: 'web', max_results: 5 } ], messages: [ { role: 'system', content: \"Today is \" + $now.toFormat('d LLLL yyyy') + \". Research the search query below for a brief on: \\\"\" + $('Normalize request').first().json.topic + \"\\\".\\nReturn 4-8 short factual notes as a bullet list. Each note holds one fact or number, with its date if known, and ends with the source URL in brackets.\\nPrefer primary and recent sources. If sources disagree, say so in a note. No intro, no conclusion.\" }, { role: 'user', content: $json.query } ] }) }}",
+        "options": {
+          "timeout": 120000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openrouter1",
+          "name": "OpenRouter"
+        }
+      }
+    },
+    {
+      "id": "e2dd62a5-6345-4489-b6cf-3b45899a98cf",
+      "name": "Collect notes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "jsCode": "\n// Merge all search notes, give every source one number, and swap URLs for [n].\nconst sources = [], index = {};\nconst num = (url, title) => {\n  url = url.replace(/[.,;]+$/, '').replace(/\\?utm_[^#]*$/, '');\n  if (!(url in index)) { sources.push({ url, title: title || '' }); index[url] = sources.length; }\n  return index[url];\n};\nconst queries = $('Split into searches').all();\nconst blocks = $input.all().map((item, i) => {\n  const msg = item.json.choices?.[0]?.message || {};\n  for (const a of msg.annotations || []) if (a.url_citation?.url) num(a.url_citation.url, a.url_citation.title);\n  const text = String(msg.content || '(search failed)')\n    .replace(/\\[([^\\]]*)\\]\\((https?:[^)\\s]+)\\)/g, (m, t, u) => `[${num(u)}]`)\n    .replace(/\\(?(https?:\\/\\/[^\\s)\\]]+)\\)?/g, (m, u) => `[${num(u)}]`);\n  return `### Search: ${queries[i]?.json.query}\\n${text}`;\n});\nconst cost = $input.all().reduce((s, i) => s + (i.json.usage?.cost || 0), 0);\nreturn [{ json: { notes: blocks.join('\\n\\n'), sources, searches: blocks.length, search_cost: cost } }];\n"
+      }
+    },
+    {
+      "id": "7a2b01f1-ad9f-4641-8e2d-d137ec1468d6",
+      "name": "Write brief",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"deepseek/deepseek-v4.1-flash-1214\", temperature: 0, usage: { include: true }, messages: [ { role: 'system', content: \"Write a one-page research brief in Markdown, using ONLY the numbered notes you are given. Today is \" + $now.toFormat('d LLLL yyyy') + \".\\nStructure:\\n# <short title>\\n**Bottom line:** 2-3 sentences that answer the question.\\n## Key facts\\n5-8 bullets, each ending with its source number(s), e.g. [3] or [2][5].\\n## Options and trade-offs\\nOnly if the topic has choices to make; otherwise leave this section out.\\n## What's uncertain\\nWhere sources disagree, are old, or are thin.\\n## Worth looking into next\\n2-3 follow-up questions.\\nRules: no fact that isn't in the notes. Keep numbers exact, with units and dates. Plain English, short sentences, under 450 words. Do not add a source list; it is appended for you.\" }, { role: 'user', content: 'Question: ' + $('Normalize request').first().json.topic + '\\n\\nNotes:\\n' + $json.notes } ] }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openrouter1",
+          "name": "OpenRouter"
+        }
+      }
+    },
+    {
+      "id": "07c1bde3-3778-476f-b831-a31906971cae",
+      "name": "Fact-check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"deepseek/deepseek-v4.1-flash-1214\", temperature: 0, usage: { include: true }, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: \"You are a strict fact-checker. Compare the brief with the numbered notes it was written from.\\nReply with JSON only: {\\\"issues\\\": [{\\\"claim\\\": \\\"<short quote from the brief>\\\", \\\"problem\\\": \\\"not in notes | number differs | wrong source number | overstated\\\"}]}\\nList only real problems. An empty list is a good result.\" }, { role: 'user', content: 'BRIEF:\\n' + $json.choices[0].message.content + '\\n\\nNOTES:\\n' + $('Collect notes').first().json.notes } ] }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openrouter1",
+          "name": "OpenRouter"
+        }
+      }
+    },
+    {
+      "id": "75fb6589-b3c7-4133-b82f-392eba692ce3",
+      "name": "Assemble brief",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        100
+      ],
+      "parameters": {
+        "jsCode": "\n// Final brief = draft + fact-check warnings + numbered sources + a cost line.\nconst req = $('Normalize request').first().json;\nconst col = $('Collect notes').first().json;\nconst draft = $('Write brief').first().json;\nlet issues = [];\ntry {\n  const raw = $json.choices[0].message.content;\n  issues = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)).issues || [];\n} catch (e) { issues = [{ claim: '(the fact-check step could not be read)', problem: 'check the brief by hand' }]; }\nconst cost = col.search_cost + ['Plan searches', 'Write brief'].reduce((s, n) => s + ($(n).first().json.usage?.cost || 0), 0)\n  + ($json.usage?.cost || 0);\nlet md = String(draft.choices?.[0]?.message?.content || '# Brief failed\\nThe writing step returned nothing.').trim();\nif (issues.length) md += '\\n\\n## Check before relying on\\n' + issues.map(x => `- \"${x.claim}\": ${x.problem}`).join('\\n');\nmd += '\\n\\n## Sources\\n' + col.sources.map((s, i) => `${i + 1}. ${s.title ? s.title + ' - ' : ''}${s.url}`).join('\\n');\nconst secs = Math.round((Date.now() - req.started) / 1000);\nmd += `\\n\\n---\\n${col.searches} web searches, ${col.sources.length} sources, fact-check: ${issues.length ? issues.length + ' issue(s)' : 'no issues'}. `\n    + `$${cost.toFixed(3)}, ${secs}s. Model: ${\"deepseek/deepseek-v4.1-flash-1214\"} via OpenRouter.`;\nreturn [{ json: { topic: req.topic, markdown: md, issues: issues.length, cost_usd: Number(cost.toFixed(4)), seconds: secs,\n  subject: 'Brief: ' + (req.topic.length > 70 ? req.topic.slice(0, 67) + '...' : req.topic) } }];\n"
+      }
+    },
+    {
+      "id": "b656ea28-d577-4d2c-aeb1-70330e260c01",
+      "name": "To HTML",
+      "type": "n8n-nodes-base.markdown",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        100
+      ],
+      "parameters": {
+        "mode": "markdownToHtml",
+        "markdown": "={{ $json.markdown }}",
+        "destinationKey": "html",
+        "options": {}
+      }
+    },
+    {
+      "id": "fe700d74-e7a7-4adb-a4de-256aa8af26c9",
+      "name": "Email me",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2200,
+        100
+      ],
+      "parameters": {
+        "fromEmail": "={{ $env.ALERT_EMAIL }}",
+        "toEmail": "={{ $env.ALERT_EMAIL }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "both",
+        "text": "={{ $json.markdown }}",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "gmailsmtp1",
+          "name": "Gmail SMTP"
+        }
+      }
+    },
+    {
+      "id": "677ebd85-50a3-4652-801a-a5eab982a9ea",
+      "name": "Reply with brief",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify((({ markdown, issues, cost_usd, seconds }) => ({ markdown, issues, cost_usd, seconds }))($('Assemble brief').first().json)) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: brief": {
+      "main": [
+        [
+          {
+            "node": "Normalize request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize request": {
+      "main": [
+        [
+          {
+            "node": "Plan searches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan searches": {
+      "main": [
+        [
+          {
+            "node": "Split into searches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split into searches": {
+      "main": [
+        [
+          {
+            "node": "Search the web",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search the web": {
+      "main": [
+        [
+          {
+            "node": "Collect notes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect notes": {
+      "main": [
+        [
+          {
+            "node": "Write brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write brief": {
+      "main": [
+        [
+          {
+            "node": "Fact-check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fact-check": {
+      "main": [
+        [
+          {
+            "node": "Assemble brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble brief": {
+      "main": [
+        [
+          {
+            "node": "To HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To HTML": {
+      "main": [
+        [
+          {
+            "node": "Email me",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email me": {
+      "main": [
+        [
+          {
+            "node": "Reply with brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Johannesburg"
+  },
+  "active": false,
+  "id": "researchbrief01",
+  "pinData": {}
+}

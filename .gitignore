@@ -1,0 +1,8 @@
+# Personal data stays local
+n8n-job-matcher/profile.txt
+*.local.json
+job-search-agent/seen.json
+job-search-agent/feeds-latest.md
+job-search-agent/applications.csv
+*.env
+__pycache__/
