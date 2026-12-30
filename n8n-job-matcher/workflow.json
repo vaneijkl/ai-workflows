@@ -2,7 +2,7 @@
   "name": "Job matcher (Himalayas + webhook → LLM → email)",
   "nodes": [
     {
-      "id": "03ff49ad-aadd-4cfa-9465-04e8b66557a0",
+      "id": "73e838fd-da52-48ea-ae01-e3e3dd252e36",
       "name": "Every weekday 08:00",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
@@ -22,7 +22,7 @@
       }
     },
     {
-      "id": "27431cda-94ce-476d-9927-ab363230b5be",
+      "id": "82dad678-a472-4b1d-ab28-f55272c94c2b",
       "name": "Run now",
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
@@ -33,7 +33,7 @@
       "parameters": {}
     },
     {
-      "id": "b4ee2c83-1102-4ee6-af58-bbc18fd08c47",
+      "id": "865c6fc9-8070-4fcd-b8b0-1cc6907e0b79",
       "name": "Fetch Himalayas (SA)",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -46,7 +46,7 @@
       }
     },
     {
-      "id": "7650bf2b-e8e1-4307-9392-8ed6fd0e038f",
+      "id": "e45ce7dc-2551-4bb9-90bb-33ce02985a84",
       "name": "Read applications.csv",
       "type": "n8n-nodes-base.readWriteFile",
       "typeVersion": 1,
@@ -64,7 +64,7 @@
       "onError": "continueRegularOutput"
     },
     {
-      "id": "a5105147-92fd-4433-9ed3-5ae9d674118c",
+      "id": "08f99d8f-1f80-48a4-a35b-195bcc5fe991",
       "name": "Parse CSV",
       "type": "n8n-nodes-base.extractFromFile",
       "typeVersion": 1,
@@ -80,7 +80,7 @@
       "onError": "continueRegularOutput"
     },
     {
-      "id": "5be4a017-4399-4884-bfb3-2a21dce66895",
+      "id": "b1652670-6402-41a6-974e-edc1ad2cc125",
       "name": "New & in scope",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -89,11 +89,11 @@
         0
       ],
       "parameters": {
-        "jsCode": "\n// Cheap filters before any LLM call: skip jobs already seen, older than 3 days,\n// obviously out of scope by title, or already applied for (from applications.csv).\n// Saves money and keeps the LLM for judgement calls.\nconst key = s => String(s || '').toLowerCase().replace(/\\(.*/, '').replace(/^the\\s+/, '').replace(/[^a-z0-9]/g, '');\nconst applied = {};   // company key -> [{role, applied}]\nfor (const r of $input.all()) {\n  const c = key(r.json.company);\n  if (c.length > 4) (applied[c] = applied[c] || []).push({ role: key(r.json.role), label: `${r.json.role} (${r.json.applied})` });\n}\nconst before = co => { const c = key(co);\n  return Object.entries(applied).filter(([k]) => c.length > 4 && (k.startsWith(c) || c.startsWith(k))).flatMap(([, v]) => v); };\nconst seen = $getWorkflowStaticData('global');\nseen.ids = seen.ids || {};\nconst now = Date.now() / 1000;\nconst skipTitle = /(engineer|developer|devops|designer|sales|account executive|sdr|bdr|appointment|bookkeep|accountant|nurse|physician|recruiter|marketing|teacher|tutor|video editor)/i;\nconst out = [];\nfor (const item of $('Fetch Himalayas (SA)').all()) {\n  const j = item.json;\n  if (seen.ids[j.guid]) continue;\n  seen.ids[j.guid] = Math.floor(now);\n  if (now - Number(j.pubDate) > 3 * 86400) continue;\n  if (skipTitle.test(j.title)) continue;\n  const prior = before(j.companyName);\n  const t = key(j.title);\n  if (prior.some(p => p.role && (t.includes(p.role) || p.role.includes(t)))) continue;   // same role: already applied\n  const text = String(j.description || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n  out.push({ json: {\n    source: 'himalayas',\n    title: j.title, company: j.companyName, url: j.applicationLink || j.guid,\n    location: (j.locationRestrictions || []).slice(0, 15).join(', ') || 'not stated',\n    pay: j.minSalary ? `${j.currency} ${j.minSalary}-${j.maxSalary} ${j.salaryPeriod}` : 'not listed',\n    applied_before: prior.map(p => p.label).join('; '),\n    text: text.slice(0, 9000),\n  }});\n}\n// Forget ids older than 30 days so static data stays small.\nfor (const [k, t] of Object.entries(seen.ids)) if (now - t > 30 * 86400) delete seen.ids[k];\nreturn out;\n"
+        "jsCode": "\n// Cheap filters before any LLM call: skip jobs already seen, older than 3 days,\n// obviously out of scope by title, or already applied for (from applications.csv).\n// Saves money and keeps the LLM for judgement calls.\nconst key = s => String(s || '').toLowerCase().replace(/\\(.*/, '').replace(/^the\\s+/, '').replace(/[^a-z0-9]/g, '');\nconst applied = {};   // company key -> [{role, applied}]\nfor (const r of $input.all()) {\n  const c = key(r.json.company);\n  if (c.length > 4) (applied[c] = applied[c] || []).push({ role: key(r.json.role), label: `${r.json.role} (${r.json.applied})` });\n}\nconst before = co => { const c = key(co);\n  return Object.entries(applied).filter(([k]) => c.length > 4 && (k.startsWith(c) || c.startsWith(k))).flatMap(([, v]) => v); };\nconst seen = $getWorkflowStaticData('global');\nseen.ids = seen.ids || {};\nconst now = Date.now() / 1000;\nconst skipTitle = /(engineer|developer|devops|designer|sales|account executive|sdr|bdr|appointment|bookkeep|accountant|nurse|physician|recruiter|marketing|teacher|tutor|video editor)/i;\nconst out = [];\nfor (const item of $('Fetch Himalayas (SA)').all()) {\n  const j = item.json;\n  if (seen.ids[j.guid]) continue;\n  seen.ids[j.guid] = Math.floor(now);\n  if (now - Number(j.pubDate) > 3 * 86400) continue;\n  if (skipTitle.test(j.title) && !/automat|n8n|zapier|no.?code|low.?code|\\bAI (op|implement|enable)/i.test(j.title)) continue;   // 'Automation Engineer' stays\n  const prior = before(j.companyName);\n  const t = key(j.title);\n  if (prior.some(p => p.role && (t.includes(p.role) || p.role.includes(t)))) continue;   // same role: already applied\n  const text = String(j.description || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n  out.push({ json: {\n    source: 'himalayas',\n    title: j.title, company: j.companyName, url: j.applicationLink || j.guid,\n    location: (j.locationRestrictions || []).slice(0, 15).join(', ') || 'not stated',\n    pay: j.minSalary ? `${j.currency} ${j.minSalary}-${j.maxSalary} ${j.salaryPeriod}` : 'not listed',\n    applied_before: prior.map(p => p.label).join('; '),\n    text: text.slice(0, 9000),\n  }});\n}\n// Forget ids older than 30 days so static data stays small.\nfor (const [k, t] of Object.entries(seen.ids)) if (now - t > 30 * 86400) delete seen.ids[k];\nreturn out;\n"
       }
     },
     {
-      "id": "ac50ade4-2281-4a01-82e2-2ffb8bde9dc4",
+      "id": "2aea56dd-007a-4de7-b88d-ea6f7fb4a6d2",
       "name": "Webhook: score a posting",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -106,10 +106,10 @@
         "path": "score-job",
         "responseMode": "responseNode"
       },
-      "webhookId": "cd6355f3-de14-4e9b-99b3-b002b593a293"
+      "webhookId": "4aa96411-1f5b-4456-9d9a-3f0faeccef67"
     },
     {
-      "id": "6e4cf450-a0aa-4847-81d1-f3c6ae06a901",
+      "id": "5a2ed715-7fac-4a35-bdde-af2ce6f0f336",
       "name": "Read posting",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -122,7 +122,7 @@
       }
     },
     {
-      "id": "cef5e9e0-c58d-44c2-b623-173b2f6ff557",
+      "id": "ee73a931-73d6-47bf-a435-a6bcb324416a",
       "name": "Collect postings",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
@@ -133,7 +133,7 @@
       "parameters": {}
     },
     {
-      "id": "466a5f67-6b18-4ef7-84d6-f2f03fd872ab",
+      "id": "590b355f-674d-435e-93ae-be14249cd4cf",
       "name": "Score with LLM",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -170,7 +170,7 @@
       }
     },
     {
-      "id": "3eef629b-bcf5-46a4-a312-bed94d106bf9",
+      "id": "76196e39-32a7-4d0d-9617-50bb40c590a2",
       "name": "Attach verdict",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -183,7 +183,7 @@
       }
     },
     {
-      "id": "ca7c2c9f-a3e8-407b-8337-af26dc05b230",
+      "id": "8d3276b2-fc8b-49c1-b80d-564b88827680",
       "name": "From webhook?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -201,7 +201,7 @@
           "combinator": "and",
           "conditions": [
             {
-              "id": "6cab9ea9-6f6f-4533-91fe-48ca5b4ecb8a",
+              "id": "7cf26d6e-5fe4-4f5d-916b-708ddda950ee",
               "leftValue": "={{ $json.source }}",
               "rightValue": "webhook",
               "operator": {
@@ -214,7 +214,7 @@
       }
     },
     {
-      "id": "60d42ac3-d011-4cb1-b82d-dfcf90f08a3f",
+      "id": "ea50c64b-3a5e-446c-ac7b-2dce03c2efa4",
       "name": "Reply with verdict",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
@@ -228,7 +228,7 @@
       }
     },
     {
-      "id": "5e20422f-28de-4371-b903-487df5a3f65b",
+      "id": "be391023-7b95-4599-b6d4-38ef60ca3a4c",
       "name": "Fit >= 7",
       "type": "n8n-nodes-base.filter",
       "typeVersion": 2.2,
@@ -246,7 +246,7 @@
           "combinator": "and",
           "conditions": [
             {
-              "id": "f86a5c0a-e76a-4d59-a18e-b438848f82cd",
+              "id": "8b3d4c09-ad5f-4ef6-a3d9-552629db7de4",
               "leftValue": "={{ $json.fit }}",
               "rightValue": 7,
               "operator": {
@@ -259,7 +259,7 @@
       }
     },
     {
-      "id": "1a0ea794-abe1-4653-aacf-17850a1b3eed",
+      "id": "2d2d9fcc-fa47-4646-841e-693789555220",
       "name": "Build digest",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -272,7 +272,7 @@
       }
     },
     {
-      "id": "8ec4f3da-ea3a-436c-af99-9a7dd3f4df95",
+      "id": "c399e2a6-eeed-4eab-ab2d-b575bd0a76a5",
       "name": "Email me",
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,

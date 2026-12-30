@@ -51,7 +51,7 @@ for (const item of $('Fetch Himalayas (SA)').all()) {
   if (seen.ids[j.guid]) continue;
   seen.ids[j.guid] = Math.floor(now);
   if (now - Number(j.pubDate) > 3 * 86400) continue;
-  if (skipTitle.test(j.title)) continue;
+  if (skipTitle.test(j.title) && !/automat|n8n|zapier|no.?code|low.?code|\bAI (op|implement|enable)/i.test(j.title)) continue;   // 'Automation Engineer' stays
   const prior = before(j.companyName);
   const t = key(j.title);
   if (prior.some(p => p.role && (t.includes(p.role) || p.role.includes(t)))) continue;   // same role: already applied
