@@ -24,7 +24,8 @@ flowchart TD
 
 - **Two layers.** `job_feeds.py` (plain Python, no LLM) pulls Workable, Lever, Ashby, Greenhouse and BambooHR company boards plus several remote-job APIs in parallel, with polite rate limits. It remembers what it has shown, and flags "degree wanted", "video", "phone calls", "collections" and "US hours" as hints. The agent then reads the actual adverts and makes the call.
 - **The spec is the product.** The agent works from a plain-English instruction file: the order of work, search terms, filters (pay floor, location, hours, degree, calls, collections), what counts as a strong match, and the exact report format. A generic version is in [`spec.example.md`](spec.example.md).
-- **Guardrails.** Browsing is read-only: never apply, sign up, message or accept terms. A source that fails gets one retry, then a line in the report. Companies already applied to are marked, so nothing is reported twice.
+- **Guardrails in code, not only in the prompt.** Adverts are written by strangers, and one could carry hidden instructions. So the agent has no shell, no general file access and no free browsing. [`job-guard.ts`](job-guard.ts) leaves it ten fixed tools: read listed files, run the feeds, open and read job pages, record a role, send one alert. It refuses private addresses, made-up links and any button that applies, signs up or sends. The feed script also strips line breaks, control characters and Markdown from every field.
+- **Read-only.** Never apply, sign up, message or accept terms. A source that fails gets one retry, then a line in the report. Companies already applied to are marked, so nothing is reported twice.
 - **Human in the loop.** The agent shortlists. A person reads the shortlist and applies.
 
 ## The benchmark
@@ -45,7 +46,7 @@ All three paid OpenRouter runs together cost $0.06. **Decision:** the loop moves
 
 - Cloudroom loops (scheduled agent runs), with agents on Claude Code, then Pi + OpenRouter
 - Python 3 standard library only (`job_feeds.py`)
-- A real logged-in Chrome for boards with no API
+- A separate Chrome used only for job boards with no API, reached through the fixed tools
 - OpenRouter for model choice and per-run cost tracking
 
 ## Result
@@ -59,5 +60,7 @@ About **$0.01 per run** on DeepSeek V4.1 Flash (about $1 a year at two runs a we
 
 ## Files
 
-- [`job_feeds.py`](job_feeds.py): the feed collector. Run `python3 -I job_feeds.py --peek` to try it without saving state.
+- [`job_feeds.py`](job_feeds.py): the feed collector. Run `python3 -I job_feeds.py --peek` to print the results without saving anything.
+- [`job-guard.ts`](job-guard.ts): the tool lockdown, an extension for the Pi coding agent. Setup is at the top of the file.
+- [`config.example.json`](config.example.json): the files and job sites it allows.
 - [`spec.example.md`](spec.example.md): a generic version of the agent's instructions.

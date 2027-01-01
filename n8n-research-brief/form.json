@@ -2,26 +2,29 @@
   "name": "Research brief: web form",
   "nodes": [
     {
-      "id": "6b284f9a-d15c-4f57-8c7d-113ebc555c3b",
+      "id": "8b3bd9bb-28f6-43c6-a0ca-2d8a5f47db66",
       "name": "Form: ask for a brief",
       "type": "n8n-nodes-base.formTrigger",
-      "typeVersion": 2.2,
+      "typeVersion": 2.6,
       "position": [
         0,
         0
       ],
       "parameters": {
+        "authentication": "n8nUserAuth",
         "formTitle": "Research brief",
         "formDescription": "Ask a question or name a topic. A sourced one-page brief arrives by email in about a minute.",
         "formFields": {
           "values": [
             {
+              "fieldName": "Topic",
               "fieldLabel": "Topic",
               "fieldType": "textarea",
               "requiredField": true,
               "placeholder": "e.g. Is a solar-powered home AI server cheaper than cloud GPUs over 3 years?"
             },
             {
+              "fieldName": "Depth",
               "fieldLabel": "Depth",
               "fieldType": "dropdown",
               "requiredField": true,
@@ -48,10 +51,10 @@
           }
         }
       },
-      "webhookId": "5ff30100-5c66-4ed9-90dc-954746456742"
+      "webhookId": "d9112ba6-b4c9-4fe0-9e7d-2436744ae2d9"
     },
     {
-      "id": "7b9168eb-6e1f-49df-8d2b-c3a67f8ba810",
+      "id": "3987fe31-a38f-431f-b184-d59df0e1b8fb",
       "name": "Send to brief webhook",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -61,12 +64,20 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "http://localhost:5678/webhook/brief",
+        "url": "http://n8n-self:5678/webhook/brief",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ topic: $json.Topic, depth: $json.Depth }) }}",
         "options": {
           "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "webhookkey1",
+          "name": "Webhook key"
         }
       }
     }

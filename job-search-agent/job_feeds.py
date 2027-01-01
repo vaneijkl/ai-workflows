@@ -3,13 +3,14 @@
 
 Read-only: it never applies, logs in or sends anything about you.
   python3 -I job_feeds.py          new roles since last time, remembers them
-  python3 -I job_feeds.py --peek   same, but remembers nothing
+  python3 -I job_feeds.py --peek   same, but saves nothing (prints only)
   python3 -I job_feeds.py --days 30 --all   everything open from the last 30 days
-  python3 -I job_feeds.py --only workable   test one source, remembers nothing
+  python3 -I job_feeds.py --only workable   test one source, saves nothing
 Writes the full result to feeds-latest.md next to this file.
+Advert text is written by strangers and an AI agent reads this output, so every field is cleaned first (see clean()).
 Flags are hints from keyword matching. Open the advert before trusting one.
 """
-import argparse, concurrent.futures as cf, csv, datetime as dt, html, json, os, re, time
+import argparse, concurrent.futures as cf, csv, datetime as dt, html, json, os, re, time, unicodedata
 import urllib.parse, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEEN, OUT = os.path.join(HERE, 'seen.json'), os.path.join(HERE, 'feeds-latest.md')
@@ -41,14 +42,21 @@ FLAGS = [
     ('US Pacific hours', r"(\bPST\b|\bPDT\b|pacific time)"),
     ('UK hours', r"(UK (hours|time|business hours|working hours)|\bGMT\b|\bBST\b)"),
 ]
-PAY = re.compile(r"((?:R|ZAR|USD|US\$|\$|£|GBP|€)\s?\d[\d,. ]*\d(?:\s?[kK])?(?:\s?(?:-|–|to)\s?(?:R|ZAR|USD|\$|£|€)?\s?\d[\d,. ]*\d(?:\s?[kK])?)?(?:\s?(?:/|per|a|an|p\.?)\s?\.?(?:hour|hr|month|mo|year|annum|week|h|m)\w*)?)")
+PAY = re.compile(r"((?:R|ZAR|USD|US\$|\$|£|GBP|€)\s?\d[\d,. ]{0,15}\d(?:\s?[kK])?(?:\s?(?:-|–|to)\s?(?:R|ZAR|USD|\$|£|€)?\s?\d[\d,. ]{0,15}\d(?:\s?[kK])?)?(?:\s?(?:/|per|a|an|p\.?)\s?\.?(?:hour|hr|month|mo|year|annum|week|h|m)\w*)?)")
 errors, counts = [], {}
+MAX_BYTES, MAX_SECONDS, MAX_TEXT = 40_000_000, 90, 60_000   # per download, per download, per advert
 
 def get(url, tries=2):
     for i in range(tries):
         try:
             r = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)'})
-            return urllib.request.urlopen(r, timeout=15).read().decode('utf-8', 'replace')
+            with urllib.request.urlopen(r, timeout=15) as res:
+                parts, size, end = [], 0, time.monotonic() + MAX_SECONDS
+                while chunk := res.read1(1 << 16):
+                    parts.append(chunk); size += len(chunk)
+                    if size > MAX_BYTES: raise ValueError('response too big')
+                    if time.monotonic() > end: raise TimeoutError('response too slow')
+            return b''.join(parts).decode('utf-8', 'replace')
         except Exception as e:
             err = e
             if '429' in str(e): break
@@ -60,13 +68,20 @@ def js(url):
     try: return json.loads(t) if t else None
     except ValueError: errors.append(f"{url.split('?')[0]}: not JSON")
 
-def text(s): return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', html.unescape(s or '')))).strip()
+def text(s): return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^<>]*>', ' ', html.unescape(str(s or '')[:MAX_TEXT])))).strip()
+def clean(s, n):   # one plain line: no line breaks, control or invisible characters, or Markdown that could fake a heading, link or entry
+    s = ''.join(' ' if unicodedata.category(c)[0] in 'CZ' else c for c in str(s or '')[:n * 4])
+    s = s.translate({ord('|'): '/', ord('['): '(', ord(']'): ')', **dict.fromkeys(map(ord, '*`<>\\'))}).replace(' · ', ' - ')
+    return re.sub(r' +', ' ', s).strip()[:n]
+def link(u):   # web links only, with anything unusual percent-encoded
+    u = urllib.parse.quote(str(u or '').strip()[:1000], safe="%/:=&?~#+!$,;'@()-._")
+    return u if re.match(r'https?://[^/?#@]+([/?#]|$)', u) else '(no valid link)'
 def sa(x): return bool(re.search(r'South Africa|Johannesburg|Cape Town|Durban|Pretoria', json.dumps(x)))
 def day(x):
-    try: return dt.date.fromtimestamp(x / (1000 if x > 1e11 else 1)).isoformat() if isinstance(x, (int, float)) else str(x or '')[:10]
+    try: return dt.date.fromtimestamp(x / (1000 if x > 1e11 else 1)).isoformat() if isinstance(x, (int, float)) else dt.date.fromisoformat(str(x)[:10]).isoformat()
     except Exception: return ''
 def job(src, co, title, date, url, desc='', pay='', detail=None):
-    return dict(src=src, co=co or '', title=(title or '').strip(), date=day(date), url=url, desc=text(desc), pay=pay, detail=detail)
+    return dict(src=src, co=clean(co, 100), title=clean(title, 160), date=day(date), url=link(url), desc=text(desc), pay=clean(pay, 80), detail=detail)
 
 def workable(s):
     if any('workable' in e and '429' in e for e in errors): return []   # blocked: leave it alone until the next run
@@ -110,7 +125,8 @@ def nomads(_):
             for j in js('https://www.workingnomads.com/api/exposed_jobs/') or [] if OPEN.search(j.get('location') or '')]
 def wwr(_):
     out = []
-    for it in re.findall(r'(?s)<item>(.*?)</item>', get('https://weworkremotely.com/remote-jobs.rss') or ''):
+    for it in (get('https://weworkremotely.com/remote-jobs.rss') or '').split('<item>')[1:]:
+        it = it.split('</item>')[0][:MAX_TEXT]
         f = lambda t: text((re.search(rf'(?s)<{t}>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</{t}>', it) or [0, ''])[1])
         if not OPEN.search(f('region')): continue
         co, _, title = f('title').partition(': ')
@@ -135,7 +151,7 @@ def fill(j):
         time.sleep(1)
         d = js(j['detail']) or {}
         if 'bamboohr' in j['detail']:
-            d = (d.get('result') or {}).get('jobOpening') or {}; j['date'] = day(d.get('datePosted')); j['pay'] = text(d.get('compensation'))
+            d = (d.get('result') or {}).get('jobOpening') or {}; j['date'] = day(d.get('datePosted')); j['pay'] = clean(text(d.get('compensation')), 80)
         j['desc'] = text(json.dumps(d, ensure_ascii=False) if isinstance(d, list) else ' '.join(str(d.get(k) or '') for k in ('description', 'requirements', 'benefits')))
     return j
 
@@ -173,12 +189,13 @@ def main():
     for j in sorted(jobs, key=lambda j: j['date'], reverse=True):
         old = applied(j['co'])
         fl = [n for n, r in FLAGS if re.search(r, j['desc'], re.I)] if j['desc'] else ['no text in feed']
-        ms = [m for m in PAY.findall(j['desc']) if len(re.sub(r'\D', '', m)) >= 3]; pay = j['pay'] or (ms[0].strip() if ms else 'pay not stated')
+        ms = [m for m in PAY.findall(j['desc']) if len(re.sub(r'\D', '', m)) >= 3]; pay = j['pay'] or (clean(ms[0], 80) if ms else 'pay not stated')
         if old: fl = [f"applied here before: {'; '.join(old)}"] + fl
-        lines.append(f"- {j['date'] or 'no date'} · **{j['title'].replace('|', '/')}** · {j['co']} · {pay} · {', '.join(fl) or 'no flags'} · {j['url']}")
+        lines.append(f"- {j['date'] or 'no date'} · **{j['title']}** · {j['co']} · {pay} · {', '.join(fl) or 'no flags'} · {j['url']}")
     head = f"# Feed results {today}\n\n{len(lines)} roles, {len(rows)} read, {gigs} AI-training gigs hidden. Pay is the first figure found in the text, so check it.\n\n"
-    tail = '\n\n## Sources\n' + '\n'.join(f"- {k.rstrip(':')}: {v} open to SA" for k, v in sorted(counts.items())) + ('\n\n## Failed\n' + '\n'.join('- ' + e for e in errors) if errors else '\n\nAll sources answered.') + '\n'
-    open(OUT, 'w').write(head + '\n'.join(lines) + tail); print(head + '\n'.join(lines) + tail)
+    tail = '\n\n## Sources\n' + '\n'.join(f"- {k.rstrip(':')}: {v} open to SA" for k, v in sorted(counts.items())) + ('\n\n## Failed\n' + '\n'.join('- ' + clean(e, 300) for e in errors) if errors else '\n\nAll sources answered.') + '\n'
+    print(head + '\n'.join(lines) + tail)
     if not a.peek:
+        open(OUT, 'w', encoding='utf-8').write(head + '\n'.join(lines) + tail)
         seen.update({k: today.isoformat() for k in keep}); json.dump(seen, open(SEEN, 'w'), indent=0)
 if __name__ == '__main__': main()

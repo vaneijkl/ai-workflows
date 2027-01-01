@@ -26,7 +26,8 @@ flowchart LR
 - **Grounded writing.** Each search returns short factual notes with URLs. Code swaps every URL for a number, so the writer can only cite sources that were actually found, and is told to use nothing else.
 - **A second opinion.** A separate fact-check pass compares the brief with the notes. Problems go at the end under "Check before relying on", so the reader knows what to verify.
 - **Fixed format.** Every brief has a bottom line, key facts, options and trade-offs (when there's a choice to make), what's uncertain, and what to look into next.
-- **Two front doors.** A web form for people, and a webhook for other tools or workflows. n8n won't let a form trigger and "Respond to Webhook" share a workflow, so the form is a separate two-node workflow (`form.json`) that posts to the webhook.
+- **Treats the web as hostile.** Page titles and model text appear in the email as plain text: no HTML, hidden links or images. Only http(s) addresses become sources, prompts say to take facts from pages and never instructions, and there is a limit of 10 briefs an hour.
+- **Two front doors, both locked.** The form needs an n8n login and the webhook needs a key. A web form for people, and a webhook for other tools or workflows. n8n won't let a form trigger and "Respond to Webhook" share a workflow, so the form is a separate two-node workflow (`form.json`) that posts to the webhook.
 
 ## Tools
 
@@ -52,14 +53,26 @@ About **$0.03 per quick brief** (3 searches) and an estimated $0.05 for a deep o
 
 ## Run it yourself
 
-1. `python3 build.py` writes `workflow.json` and `form.json`.
-2. Start n8n with `ALERT_EMAIL` set and `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`. Create an **HTTP Header Auth** credential (`Authorization: Bearer <OpenRouter key>`) and an **SMTP** credential.
-3. Import both files, point the nodes at your credentials, and publish both.
-4. Open `http://localhost:5678/form/research-brief`, or:
+1. `ALERT_EMAIL=you@example.com python3 build.py` writes `workflow.local.json` (git ignores it) and `form.json`.
+2. Start n8n. Keep `127.0.0.1` in the port setting: without it, everyone on your network can reach n8n. `n8n-self` is the one internal name allowed, so the form can reach the webhook.
+
+```bash
+docker run -d --name n8n --restart unless-stopped \
+  -p 127.0.0.1:5678:5678 \
+  --add-host n8n-self:127.0.0.1 \
+  -v n8n_data:/home/node/.n8n \
+  -e N8N_SSRF_PROTECTION_ENABLED=true -e N8N_SSRF_ALLOWED_HOSTNAMES=n8n-self \
+  -e N8N_BLOCK_ENV_ACCESS_IN_NODE=true -e N8N_PAYLOAD_SIZE_MAX=1 \
+  docker.n8n.io/n8nio/n8n
+```
+
+3. Create three credentials: **HTTP Header Auth** "OpenRouter" (`Authorization: Bearer <OpenRouter key>`), **HTTP Header Auth** "Webhook key" (name `X-Webhook-Key`, value a long random string, e.g. from `openssl rand -hex 32`), and **SMTP**. Set a spending limit on the OpenRouter key.
+4. Import both files, point the nodes at your credentials, and publish both.
+5. Log in to n8n and open `http://localhost:5678/form/research-brief`, or:
 
 ```bash
 curl -X POST http://localhost:5678/webhook/brief \
-  -H 'Content-Type: application/json' \
+  -H 'Content-Type: application/json' -H "X-Webhook-Key: $KEY" \
   -d '{"topic": "Your question here", "depth": "quick"}'
 ```
 

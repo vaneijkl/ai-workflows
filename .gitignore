@@ -3,6 +3,12 @@ n8n-job-matcher/profile.txt
 *.local.json
 job-search-agent/seen.json
 job-search-agent/feeds-latest.md
-job-search-agent/applications.csv
+applications.csv
+job-boards.md
+job-titles.md
+job-check-log.md
+job_loop/
+.env
+.env.*
 *.env
 __pycache__/

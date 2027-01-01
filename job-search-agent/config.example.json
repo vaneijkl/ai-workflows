@@ -1,0 +1,22 @@
+{
+  "tasks_project": "YOUR_TASKS_PROJECT_ID",
+  "alert_env": "~/.config/agent-keys/keys.env",
+  "readable": [
+    "../spec.md",
+    "../job-boards.md",
+    "../job-titles.md",
+    "../applications.csv",
+    "../job-check-log.md",
+    "../job_feeds/feeds-latest.md"
+  ],
+  "sites": [
+    "himalayas.app",
+    "workable.com",
+    "ashbyhq.com",
+    "lever.co",
+    "greenhouse.io",
+    "bamboohr.com",
+    "linkedin.com",
+    "indeed.com"
+  ]
+}

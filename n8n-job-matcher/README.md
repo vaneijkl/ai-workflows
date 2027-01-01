@@ -27,7 +27,8 @@ flowchart LR
 - **Cheap checks first.** Dedupe, age and title filters run in plain JavaScript before any LLM call. Seen job IDs live in n8n's workflow static data and expire after 30 days.
 - **Knows what's already been done.** It reads the application tracker (a CSV) and skips roles already applied for. Other roles at those companies get an "Applied here before" note in the digest.
 - **The LLM does the judgement calls.** A short system prompt holds the profile, the hard rules (any one means fit = 0) and the soft rules (lower the score, explain in `catch`). It returns strict JSON: `fit`, `verdict`, `why`, `catch`, `cv`, `pay`.
-- **Fails safe.** If the model's reply can't be parsed, the posting becomes a "maybe" for a human, not a silent drop. HTTP calls retry 3 times.
+- **Fails safe.** If the model's reply can't be parsed, the posting goes in the digest marked "CHECK BY HAND". If the tracker can't be read, the digest says so. HTTP calls and the email retry 3 times.
+- **Treats adverts as hostile.** Postings are written by strangers. The webhook needs a key, fetches public web addresses only, and is limited to 60 calls an hour. The model is told never to follow a posting's instructions, and only its six scoring fields are used, so an advert can't change its own link, title or company.
 - **One email, not twenty.** Fits are sorted best first into a single digest.
 
 ## Tools
@@ -53,15 +54,27 @@ About **$0.0001–0.0002 per posting**. The 38-posting run cost **$0.006**. That
 
 ## Run it yourself
 
-1. Edit `profile.example.txt` (or save your own as `profile.txt`, which git ignores), then run `python3 build.py`.
-2. Start n8n with `ALERT_EMAIL` set, `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`, and (optional) your tracker CSV mounted read-only at `/jobs` with `N8N_RESTRICT_FILE_ACCESS_TO=/jobs`.
-3. In n8n, create an **HTTP Header Auth** credential (`Authorization: Bearer <OpenRouter key>`) and an **SMTP** credential, then import the workflow JSON and point the two nodes at them.
+1. Save your profile as `profile.txt` (git ignores it; start from `profile.example.txt`), then run `ALERT_EMAIL=you@example.com python3 build.py`. It writes `workflow.local.json`, which git also ignores.
+2. Start n8n. Keep `127.0.0.1` in the port setting: without it, everyone on your network can reach n8n. The `/jobs` lines are optional; mount a folder that holds only the tracker CSV.
+
+```bash
+docker run -d --name n8n --restart unless-stopped \
+  -p 127.0.0.1:5678:5678 \
+  --add-host n8n-self:127.0.0.1 \
+  -v n8n_data:/home/node/.n8n \
+  -e N8N_SSRF_PROTECTION_ENABLED=true -e N8N_SSRF_ALLOWED_HOSTNAMES=n8n-self \
+  -e N8N_BLOCK_ENV_ACCESS_IN_NODE=true -e N8N_PAYLOAD_SIZE_MAX=1 \
+  -v /path/to/tracker-folder:/jobs:ro -e N8N_RESTRICT_FILE_ACCESS_TO=/jobs \
+  docker.n8n.io/n8nio/n8n
+```
+
+3. In n8n, create three credentials: **HTTP Header Auth** "OpenRouter" (`Authorization: Bearer <OpenRouter key>`), **HTTP Header Auth** "Webhook key" (name `X-Webhook-Key`, value a long random string, e.g. from `openssl rand -hex 32`), and **SMTP**. Import the workflow JSON and point the nodes at them. Set a spending limit on the OpenRouter key.
 4. Test a posting:
 
 ```bash
 curl -X POST http://localhost:5678/webhook/score-job \
-  -H 'Content-Type: application/json' \
+  -H 'Content-Type: application/json' -H "X-Webhook-Key: $KEY" \
   -d '{"url": "https://example.com/some-job"}'
 ```
 
-No keys or email addresses are stored in this repo. The workflow reads the address from `$env.ALERT_EMAIL`.
+No keys or email addresses are stored in this repo. Your address goes only into `workflow.local.json`.
